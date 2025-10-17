@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Exam Lockdown — Demo</title>
+  <style>
+    :root{--bg:#0b1220;--panel:#0f1724;--accent:#0ea5a4;--danger:#ef4444;color-scheme:dark}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Arial,Helvetica,sans-serif;background:linear-gradient(180deg,#041024 0%, #071430 100%);color:#e6eef8}
+    /* fullscreen exam container */
+    #app{height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center}
+
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:12px;padding:28px;min-width:760px;max-width:1100px;box-shadow:0 10px 30px rgba(2,6,23,0.6)}
+
+    h1{margin:0 0 8px 0;font-size:20px}
+    p.lead{margin:0 0 18px 0;color:rgba(230,238,248,0.8)}
+
+    .controls{display:flex;gap:12px}
+    button{background:var(--accent);border:none;padding:10px 16px;border-radius:8px;color:#022;cursor:pointer;font-weight:600}
+    button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:inherit}
+
+    /* exam stage */
+    #exam-stage{display:none;flex-direction:column;gap:16px;padding:20px;height:70vh;width:100%;box-sizing:border-box}
+    #exam-area{flex:1;background:#071024;border-radius:8px;overflow:auto;padding:18px;user-select:none; -webkit-user-select:none}
+    .toolbar{display:flex;align-items:center;justify-content:space-between}
+    .status{font-size:13px;color:rgba(230,238,248,0.7)}
+
+    /* overlay when focus lost */
+    #overlay{position:fixed;inset:0;background:rgba(2,6,23,0.9);display:flex;align-items:center;justify-content:center;z-index:9999;backdrop-filter:blur(3px);display:none}
+    #overlay .inner{max-width:680px;padding:28px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:10px;text-align:center}
+    #overlay h2{margin:0 0 8px 0}
+    #overlay p{margin:0 0 12px 0;color:rgba(230,238,248,0.8)}
+
+    /* tiny helpers */
+    .muted{color:rgba(230,238,248,0.6);font-size:13px}
+
+    /* block selection cursors */
+    *{touch-action:none}
+    img,video{pointer-events:none}
+
+    /* remove scrollbar visual (not recommended for production) */
+    ::-webkit-scrollbar{width:8px;height:8px}
+    ::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.04);border-radius:8px}
+
+    /* accessibility fallback */
+    @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="card" role="main">
+      <div id="lobby">
+        <h1>Exam Lockdown — Demo (single-page HTML)</h1>
+        <p class="lead">This demo simulates a secure "kiosk" exam mode inside the browser. It attempts to:</p>
+        <ul>
+          <li class="muted">enter fullscreen & lock pointer</li>
+          <li class="muted">disable right-click, copy/paste, text selection, common developer shortcuts and navigation</li>
+          <li class="muted">detect focus loss (switching tabs/windows) and show an overlay</li>
+        </ul>
+
+        <div class="controls" style="margin-top:18px">
+          <button id="startBtn">Start exam (enter lockdown)</button>
+          <button id="demoBtn" class="ghost">Open demo in new window</button>
+        </div>
+
+        <p class="muted" style="margin-top:12px">Important: This is a demo. A webpage cannot perfectly replace a real secure lockdown application. Advanced users can still escape using OS-level shortcuts or external devices.</p>
+      </div>
+
+      <div id="exam-stage">
+        <div class="toolbar">
+          <div>
+            <strong>Exam: Biology 101 — Part A</strong>
+            <div class="muted">Student: <span id="studentName">Anonymous</span></div>
+          </div>
+          <div class="status">Time remaining: <span id="timer">60:00</span></div>
+        </div>
+
+        <div id="exam-area" tabindex="0">
+          <!-- simulated exam content -->
+          <h2 style="margin-top:0">Question 1</h2>
+          <p>Explain the main stages of cellular respiration and the role of ATP.</p>
+
+          <textarea id="answer" placeholder="Type your answer here..." style="width:100%;height:240px;border-radius:8px;padding:12px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;resize:none;font-family:inherit"></textarea>
+
+          <div style="display:flex;gap:12px;margin-top:12px">
+            <button id="submitBtn">Submit</button>
+            <button id="endBtn" class="ghost">End exam</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlay" aria-hidden="true">
+    <div class="inner" role="dialog" aria-modal="true">
+      <h2>Focus lost</h2>
+      <p>We detected you left the exam window or switched apps. Please return immediately — continued focus loss may be flagged.</p>
+      <div style="margin-top:12px"><button id="returnBtn">Return to exam</button></div>
+    </div>
+  </div>
+
+  <script>
+    // Short disclaimer
+    console.log('Exam Lockdown demo — not a production-secure lockdown solution.');
+
+    const startBtn = document.getElementById('startBtn');
+    const demoBtn = document.getElementById('demoBtn');
+    const overlay = document.getElementById('overlay');
+    const examStage = document.getElementById('exam-stage');
+    const lobby = document.getElementById('lobby');
+    const answer = document.getElementById('answer');
+    const returnBtn = document.getElementById('returnBtn');
+    const studentNameEl = document.getElementById('studentName');
+
+    // Simple timer (for demo): 60 minutes -> 3600s
+    let timeRemaining = 60 * 60; // seconds
+    let timerInterval = null;
+
+    function startTimer() {
+      updateTimerText();
+      timerInterval = setInterval(()=>{
+        timeRemaining--;
+        if(timeRemaining <= 0){
+          clearInterval(timerInterval);
+          alert('Time is up — exam auto-submitted (demo).');
+          endExam();
+        }
+        updateTimerText();
+      },1000);
+    }
+    function updateTimerText(){
+      const mm = String(Math.floor(timeRemaining/60)).padStart(2,'0');
+      const ss = String(timeRemaining%60).padStart(2,'0');
+      document.getElementById('timer').textContent = mm+':'+ss;
+    }
+
+    // Start exam flow
+    startBtn.addEventListener('click', async () => {
+      // set student name (demo)
+      const name = prompt('Enter your name for the exam (demo):', 'Student');
+      if(name) studentNameEl.textContent = name;
+
+      try{
+        // request fullscreen
+        await document.documentElement.requestFullscreen({navigationUI: 'hide'}).catch(()=>{});
+      }catch(e){console.warn('Fullscreen not available', e)}
+
+      // try to lock pointer (optional)
+      try{await document.body.requestPointerLock?.();}catch(e){}
+
+      lobby.style.display = 'none';
+      examStage.style.display = 'flex';
+      answer.focus();
+      startInPageLock();
+      startTimer();
+    });
+
+    // demo button — opens the same page in a new window (to show lost focus)
+    demoBtn.addEventListener('click', ()=>{
+      window.open(location.href, '_blank', 'noopener');
+    });
+
+    function startInPageLock(){
+      // register a bunch of handlers to prevent common actions
+      // 1) context menu
+      document.addEventListener('contextmenu', e=>e.preventDefault());
+
+      // 2) disable text selection and copy/paste via keyboard
+      document.addEventListener('copy', e=>e.preventDefault());
+      document.addEventListener('cut', e=>e.preventDefault());
+      document.addEventListener('paste', e=>e.preventDefault());
+
+      // 3) prevent drag & drop into/out of page
+      document.addEventListener('dragstart', e=>e.preventDefault());
+      document.addEventListener('drop', e=>e.preventDefault());
+
+      // 4) block many keyboard shortcuts
+      document.addEventListener('keydown', keydownHandler, true);
+
+      // 5) warn on navigation
+      window.addEventListener('beforeunload', beforeUnloadHandler);
+
+      // 6) detect visibility change (tab switch / minimize)
+      document.addEventListener('visibilitychange', visibilityHandler);
+
+      // 7) rudimentary devtools detection (heuristic)
+      startDevToolsDetection();
+    }
+
+    function endInPageLock(){
+      document.removeEventListener('contextmenu', e=>e.preventDefault());
+      document.removeEventListener('copy', e=>e.preventDefault());
+      document.removeEventListener('cut', e=>e.preventDefault());
+      document.removeEventListener('paste', e=>e.preventDefault());
+      document.removeEventListener('dragstart', e=>e.preventDefault());
+      document.removeEventListener('drop', e=>e.preventDefault());
+      document.removeEventListener('keydown', keydownHandler, true);
+      window.removeEventListener('beforeunload', beforeUnloadHandler);
+      document.removeEventListener('visibilitychange', visibilityHandler);
+    }
+
+    function keydownHandler(e){
+      // list of blocked shortcuts
+      const forbidden = (
+        // F12, Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C, Ctrl+P, Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+R, Ctrl+F5
+        e.keyCode === 123 ||
+        (e.ctrlKey && e.shiftKey && ['I','J','C'].includes(e.key?.toUpperCase())) ||
+        (e.ctrlKey && ['P','N','T','W','R'].includes(e.key?.toUpperCase())) ||
+        (e.key === 'F5')
+      );
+      // block common dev/navigation shortcuts
+      if(forbidden){ e.preventDefault(); e.stopPropagation(); showTempOverlay('That shortcut is disabled during the exam.'); }
+
+      // block Windows key or Meta? cannot reliably block OS keys
+      // block Escape to prevent leaving pointer lock (optional)
+      if(e.key === 'Escape'){
+        // don't allow escape to close overlays easily
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+
+    function beforeUnloadHandler(e){
+      e.preventDefault();
+      // Chrome requires returnValue to be set
+      e.returnValue = 'You are currently in an exam. Leaving may be flagged.';
+      return e.returnValue;
+    }
+
+    let lostCount = 0;
+    function visibilityHandler(){
+      if(document.hidden){
+        lostCount++;
+        showOverlay();
+      }else{
+        hideOverlay();
+      }
+    }
+
+    function showOverlay(){
+      overlay.style.display = 'flex';
+      overlay.setAttribute('aria-hidden','false');
+    }
+    function hideOverlay(){
+      overlay.style.display = 'none';
+      overlay.setAttribute('aria-hidden','true');
+    }
+
+    returnBtn.addEventListener('click', ()=>{
+      overlay.style.display='none';
+      // try to restore focus
+      window.focus();
+      document.getElementById('exam-area').focus();
+    });
+
+    // Submit & End buttons
+    document.getElementById('submitBtn').addEventListener('click', ()=>{
+      alert('Answer submitted (demo).');
+    });
+    document.getElementById('endBtn').addEventListener('click', endExam);
+
+    function endExam(){
+      clearInterval(timerInterval);
+      try{document.exitPointerLock?.();}catch(e){}
+      try{document.exitFullscreen?.();}catch(e){}
+      endInPageLock();
+      examStage.style.display='none';
+      lobby.style.display='block';
+    }
+
+    // temporary feedback overlay
+    let tempTimeout = null;
+    function showTempOverlay(msg){
+      const inner = overlay.querySelector('.inner');
+      inner.innerHTML = `<h2>Action blocked</h2><p>${escapeHtml(msg)}</p><div style=\"margin-top:12px\"><button id=\"_rbtn\">Return to exam</button></div>`;
+      overlay.style.display='flex';
+      document.getElementById('_rbtn').addEventListener('click', ()=>{ hideOverlay(); inner.innerHTML = ''; });
+      clearTimeout(tempTimeout);
+      tempTimeout = setTimeout(()=>{ if(overlay.style.display!=='none'){ hideOverlay(); inner.innerHTML = ''; } }, 2500);
+    }
+
+    function escapeHtml(s){ return String(s).replace(/[&<>\"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;" })[c]); }
+
+    // Very simple / not bulletproof devtools detection
+    function startDevToolsDetection(){
+      let last = new Date();
+      setInterval(()=>{
+        const t = new Date();
+        const delta = t - last;
+        // If the event loop is paused a lot (e.g., breakpoint), delta will be large
+        if(delta > 2000){
+          showTempOverlay('DevTools or breakpoint detected — action blocked.');
+        }
+        last = new Date();
+      },1000);
+
+      // try to detect DevTools open by measuring window dimensions (heuristic)
+      let threshold = 160;
+      setInterval(()=>{
+        if(window.outerWidth - window.innerWidth > threshold || window.outerHeight - window.innerHeight > threshold){
+          showTempOverlay('DevTools appears open — please close developer tools.');
+        }
+      },1200);
+    }
+
+    // Basic prevention of screenshots (impossible to fully prevent) — blank the page when PrintScreen key detected
+    window.addEventListener('keyup', (e)=>{
+      if(e.key && e.key.toLowerCase().includes('print')){
+        // very rough: flash overlay
+        showTempOverlay('Screenshot detected (PrintScreen). This action may be logged.');
+      }
+    });
+
+    // block common mouse gestures
+    document.addEventListener('mouseup', ()=>{});
+
+    // For demo: allow closing with Esc long-press (user safety)
+    let escHold = {count:0, t:null};
+    document.addEventListener('keydown', (e)=>{
+      if(e.key === 'Escape'){
+        if(!escHold.t){ escHold.t = setTimeout(()=>{ escHold.count=0; escHold.t=null; }, 3000); }
+        escHold.count++;
+        if(escHold.count > 6){ // long press-ish
+          endExam();
+        }
+      }
+    });
+
+    // small accessibility: allow Tab into textarea and typing normally
+    answer.addEventListener('keydown', (e)=>{
+      // allow ctrl+a within textarea
+      if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='a'){
+        // allow select all in the textarea
+        e.stopPropagation();
+        return;
+      }
+    });
+
+    // prevent right click context on textarea too (done globally above)
+
+    // final note: can't prevent OS-level shortcuts like Alt+Tab, Ctrl+Alt+Del, or physical screen recording
+  </script>
+</body>
+</html>
